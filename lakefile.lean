@@ -101,39 +101,37 @@ extern_lib libclaude_ffi pkg := do
 
 lean_lib AIBackend
 
-/-- The directory that holds libcurl, or the empty string when the linker
-finds the library on its own.
+/-- The arguments that link libcurl.
 
-Lean's bundled linker searches the directories of its own toolchain alone. On
-macOS it therefore misses the SDK, and on Linux it misses the directory of the
-distribution, so each system reports its own. On Linux the system compiler
-names the file, which covers a multiarch directory such as
-`/usr/lib/x86_64-linux-gnu` as well as `/usr/lib64`.
+Lean's bundled linker runs under the `--sysroot` of its own toolchain and
+searches the directories of that toolchain alone, so each system has to point
+at its libcurl itself.
+
+On macOS the SDK holds the library, and `-L` with the directory of the SDK is
+safe. On Linux the file itself is named instead of its directory. A `-L` would
+precede the directories of the toolchain, and the linker would then resolve
+`-lc` against the glibc of the distribution rather than the glibc that Lean
+ships. The `Scrt1.o` of the toolchain still refers to `__libc_csu_init`, which
+glibc dropped in 2.34, so the link fails on a current distribution.
 
 The test of the system is inside `run_io`, and the Linux branch asks a shell
 instead of the compiler itself, so that no branch starts a command that the
 system lacks. Under the toolchain v4.28.0, which `lean-toolchain` names, a
 command that fails to start during the elaboration of this file leaves the
 compiled configuration invalid, and every later Lake command reports it. -/
-def curlLibDir : String := run_io do
+def curlLinkArgs : Array String := run_io do
   if Platform.isOSX then
     let out ← IO.Process.output { cmd := "xcrun", args := #["--show-sdk-path"] }
-    return out.stdout.trimAscii.toString ++ "/usr/lib"
+    return #["-L", out.stdout.trimAscii.toString ++ "/usr/lib", "-lcurl"]
   else if Platform.isWindows then
-    return ""
+    return #["-lcurl"]
   else
     let out ← IO.Process.output {
       cmd := "sh"
       args := #["-c", "command -v cc > /dev/null 2>&1 && cc -print-file-name=libcurl.so"] }
     -- The compiler echoes the name alone when it does not hold the library.
     let path := System.FilePath.mk out.stdout.trimAscii.toString
-    if path.isAbsolute then return (path.parent.map (·.toString)).getD ""
-    else return ""
-
-/-- Lean's bundled linker does not search the directories of the system, so
-name the one that holds libcurl whenever `curlLibDir` found it. -/
-def curlLinkArgs : Array String :=
-  if curlLibDir.isEmpty then #["-lcurl"] else #["-L", curlLibDir, "-lcurl"]
+    if path.isAbsolute then return #[path.toString] else return #["-lcurl"]
 
 @[default_target]
 lean_exe callclaude where

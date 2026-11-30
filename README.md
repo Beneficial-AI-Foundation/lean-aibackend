@@ -196,31 +196,31 @@ executable of that project repeats them.
 ```lean
 require aibackend from git "<URL of this repository>" @ "main"
 
-def curlLibDir : String := run_io do
+def curlLinkArgs : Array String := run_io do
   if Platform.isOSX then
     let out ← IO.Process.output { cmd := "xcrun", args := #["--show-sdk-path"] }
-    return out.stdout.trimAscii.toString ++ "/usr/lib"
+    return #["-L", out.stdout.trimAscii.toString ++ "/usr/lib", "-lcurl"]
   else if Platform.isWindows then
-    return ""
+    return #["-lcurl"]
   else
     let out ← IO.Process.output {
       cmd := "sh"
       args := #["-c", "command -v cc > /dev/null 2>&1 && cc -print-file-name=libcurl.so"] }
     let path := System.FilePath.mk out.stdout.trimAscii.toString
-    if path.isAbsolute then return (path.parent.map (·.toString)).getD ""
-    else return ""
-
-def curlLinkArgs : Array String :=
-  if curlLibDir.isEmpty then #["-lcurl"] else #["-L", curlLibDir, "-lcurl"]
+    if path.isAbsolute then return #[path.toString] else return #["-lcurl"]
 
 lean_exe myapp where
   root := `MyApp
   moreLinkArgs := curlLinkArgs
 ```
 
-Lean's bundled linker searches the directories of its own toolchain alone, so
-each system names the directory that holds libcurl: on macOS the SDK, and on
-Linux whatever directory the system compiler reports.
+Lean's bundled linker runs under the `--sysroot` of its own toolchain and
+searches the directories of that toolchain alone, so each system has to point
+at its libcurl itself. On Linux the definition names the file rather than its
+directory: a `-L` would precede the directories of the toolchain, and the
+linker would then resolve `-lc` against the glibc of the distribution rather
+than the glibc that Lean ships, whose `Scrt1.o` still refers to the
+`__libc_csu_init` that glibc dropped in 2.34.
 
 The test of the system belongs inside `run_io`, so that no branch starts a
 command that the system lacks. Under the toolchain v4.28.0 a command that
@@ -367,9 +367,10 @@ OK
   The shim refuses a second transfer on a client while one runs. The first
   client of a process may come from any thread.
 - Lean's bundled linker searches the directories of its own toolchain alone,
-  so `lakefile.lean` passes the directory that holds libcurl with `-lcurl`. On
-  macOS that is `$(xcrun --show-sdk-path)/usr/lib`. On Linux it is whatever
-  `cc -print-file-name=libcurl.so` reports, such as `/usr/lib/x86_64-linux-gnu`.
+  so `lakefile.lean` points at libcurl itself. On macOS it passes
+  `$(xcrun --show-sdk-path)/usr/lib` with `-lcurl`. On Linux it passes the file
+  that `cc -print-file-name=libcurl.so` reports, since a `-L` into a directory
+  of the distribution would also capture `-lc`.
 - `codex exec` returns the agent's full transcript, not only a final answer.
 - A subprocess of a CLI backend has a time limit of 10 minutes, and a key helper has one of
   60 seconds. At the limit the helper ends the process group and raises an `IO` error.
