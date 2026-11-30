@@ -101,21 +101,39 @@ extern_lib libclaude_ffi pkg := do
 
 lean_lib AIBackend
 
-/-- The library directory of the macOS SDK, or the empty string on another
-system. The test of the system is inside `run_io`, so only macOS runs `xcrun`.
-A system that lacks the command must not run it: under the toolchain v4.28.0 a
-failed start during the elaboration of this file leaves the compiled
-configuration invalid, and every later Lake command reports it. -/
-def sdkLibDir : String := run_io do
+/-- The directory that holds libcurl, or the empty string when the linker
+finds the library on its own.
+
+Lean's bundled linker searches the directories of its own toolchain alone. On
+macOS it therefore misses the SDK, and on Linux it misses the directory of the
+distribution, so each system reports its own. On Linux the system compiler
+names the file, which covers a multiarch directory such as
+`/usr/lib/x86_64-linux-gnu` as well as `/usr/lib64`.
+
+The test of the system is inside `run_io`, and the Linux branch asks a shell
+instead of the compiler itself, so that no branch starts a command that the
+system lacks. Under the toolchain v4.28.0, which `lean-toolchain` names, a
+command that fails to start during the elaboration of this file leaves the
+compiled configuration invalid, and every later Lake command reports it. -/
+def curlLibDir : String := run_io do
   if Platform.isOSX then
     let out ← IO.Process.output { cmd := "xcrun", args := #["--show-sdk-path"] }
     return out.stdout.trimAscii.toString ++ "/usr/lib"
-  else
+  else if Platform.isWindows then
     return ""
+  else
+    let out ← IO.Process.output {
+      cmd := "sh"
+      args := #["-c", "command -v cc > /dev/null 2>&1 && cc -print-file-name=libcurl.so"] }
+    -- The compiler echoes the name alone when it does not hold the library.
+    let path := System.FilePath.mk out.stdout.trimAscii.toString
+    if path.isAbsolute then return (path.parent.map (·.toString)).getD ""
+    else return ""
 
-/-- Lean's bundled linker does not search the macOS SDK, so pass its library directory. -/
+/-- Lean's bundled linker does not search the directories of the system, so
+name the one that holds libcurl whenever `curlLibDir` found it. -/
 def curlLinkArgs : Array String :=
-  if Platform.isOSX then #["-L", sdkLibDir, "-lcurl"] else #["-lcurl"]
+  if curlLibDir.isEmpty then #["-lcurl"] else #["-L", curlLibDir, "-lcurl"]
 
 @[default_target]
 lean_exe callclaude where

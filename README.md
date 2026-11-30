@@ -196,25 +196,36 @@ executable of that project repeats them.
 ```lean
 require aibackend from git "<URL of this repository>" @ "main"
 
-def sdkLibDir : String := run_io do
+def curlLibDir : String := run_io do
   if Platform.isOSX then
     let out ← IO.Process.output { cmd := "xcrun", args := #["--show-sdk-path"] }
     return out.stdout.trimAscii.toString ++ "/usr/lib"
-  else
+  else if Platform.isWindows then
     return ""
+  else
+    let out ← IO.Process.output {
+      cmd := "sh"
+      args := #["-c", "command -v cc > /dev/null 2>&1 && cc -print-file-name=libcurl.so"] }
+    let path := System.FilePath.mk out.stdout.trimAscii.toString
+    if path.isAbsolute then return (path.parent.map (·.toString)).getD ""
+    else return ""
 
 def curlLinkArgs : Array String :=
-  if Platform.isOSX then #["-L", sdkLibDir, "-lcurl"] else #["-lcurl"]
+  if curlLibDir.isEmpty then #["-lcurl"] else #["-L", curlLibDir, "-lcurl"]
 
 lean_exe myapp where
   root := `MyApp
   moreLinkArgs := curlLinkArgs
 ```
 
-The test of the system belongs inside `run_io`, so that a system without
-`xcrun` never starts it. Under the toolchain v4.28.0 a command that fails to
-start during the elaboration of a Lake configuration file leaves the compiled
-configuration invalid, and every later Lake command reports it.
+Lean's bundled linker searches the directories of its own toolchain alone, so
+each system names the directory that holds libcurl: on macOS the SDK, and on
+Linux whatever directory the system compiler reports.
+
+The test of the system belongs inside `run_io`, so that no branch starts a
+command that the system lacks. Under the toolchain v4.28.0 a command that
+fails to start during the elaboration of a Lake configuration file leaves the
+compiled configuration invalid, and every later Lake command reports it.
 
 A dependent project with this requirement and these link arguments built and
 ran on macOS, under the toolchains v4.28.0, v4.35.0 and v4.36.0, and on Linux
@@ -355,8 +366,10 @@ OK
 - A `CURL` easy handle is not thread safe. Use one `Claude.Api.Client` per thread.
   The shim refuses a second transfer on a client while one runs. The first
   client of a process may come from any thread.
-- On macOS, Lean's bundled linker does not search the SDK, so `lakefile.lean`
-  passes `$(xcrun --show-sdk-path)/usr/lib` with `-lcurl`.
+- Lean's bundled linker searches the directories of its own toolchain alone,
+  so `lakefile.lean` passes the directory that holds libcurl with `-lcurl`. On
+  macOS that is `$(xcrun --show-sdk-path)/usr/lib`. On Linux it is whatever
+  `cc -print-file-name=libcurl.so` reports, such as `/usr/lib/x86_64-linux-gnu`.
 - `codex exec` returns the agent's full transcript, not only a final answer.
 - A subprocess of a CLI backend has a time limit of 10 minutes, and a key helper has one of
   60 seconds. At the limit the helper ends the process group and raises an `IO` error.
