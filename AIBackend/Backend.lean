@@ -24,6 +24,25 @@ def isPrintableAscii (s : String) : Bool :=
 /-- The default time limit of a subprocess, in milliseconds. -/
 def defaultTimeoutMs : Nat := 600000
 
+/-- Ends the process group of a command that reached its time limit.
+
+`setsid := true` below makes the child the leader of a new process group, so
+the group identifier is the pid of the child. `IO.Process.Child.kill` signals
+the child alone, which leaves behind the processes that the command started.
+Those hold the pipes of the child open, so the readers below never reach the
+end of the output and the program cannot exit.
+
+The signal travels through the `kill` of a shell rather than through native
+code, so the command line backends keep working in the interpreter. A failure
+raises nothing, since the caller ends the child itself in any case. -/
+private def killProcessGroup (pid : UInt32) : IO Unit := do
+  try
+    -- The pid is an argument of the shell, not a part of the script. The form
+    -- `kill -TERM -- "-$1"` is not portable, since `dash` rejects the `--`.
+    let _ ← IO.Process.output {
+      cmd := "sh", args := #["-c", "kill -TERM \"-$1\"", "sh", toString pid] }
+  catch _ => pure ()
+
 /-- Runs a command non-interactively and returns its exit code, its stdout
 and its stderr. The optional `input?` reaches the command through a pipe on
 stdin, so it occurs in no argument list. A nonzero exit code is a result, not
@@ -54,6 +73,7 @@ def runProcessOutput (cmd : String) (args : Array String) (input? : Option Strin
       IO.sleep 50
     unless (← finished.get) do
       timedOut.set true
+      killProcessGroup child.pid
       child.kill
   -- The handle of stdin closes when its last use ends, which the command reads as the end of input.
   let writeInput : IO Unit := do

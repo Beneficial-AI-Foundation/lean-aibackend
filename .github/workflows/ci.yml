@@ -20,10 +20,13 @@ jobs:
       - name: Test
         run: lake test
       # The file lean-toolchain names the lowest supported toolchain. This
-      # step repeats the build and the tests under the newest one.
+      # step repeats the build and the tests under the newest one. The build
+      # directory goes first, since the object file of the C shim carries the
+      # Lean headers of the toolchain that compiled it.
       - name: Build and test under the newest supported toolchain
         run: |
           echo "leanprover/lean4:v4.36.0" > lean-toolchain
+          rm -rf .lake/build
           lake build callclaude clidemo ask chat formalize compare review tests
           lake test
 
