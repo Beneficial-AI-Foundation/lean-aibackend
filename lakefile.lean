@@ -101,13 +101,21 @@ extern_lib libclaude_ffi pkg := do
 
 lean_lib AIBackend
 
+/-- The library directory of the macOS SDK, or the empty string on another
+system. The test of the system is inside `run_io`, so only macOS runs `xcrun`.
+A system that lacks the command must not run it: under the toolchain v4.28.0 a
+failed start during the elaboration of this file leaves the compiled
+configuration invalid, and every later Lake command reports it. -/
+def sdkLibDir : String := run_io do
+  if Platform.isOSX then
+    let out ← IO.Process.output { cmd := "xcrun", args := #["--show-sdk-path"] }
+    return out.stdout.trimAscii.toString ++ "/usr/lib"
+  else
+    return ""
+
 /-- Lean's bundled linker does not search the macOS SDK, so pass its library directory. -/
 def curlLinkArgs : Array String :=
-  if Platform.isOSX then
-    #["-L", run_io do
-      let out ← IO.Process.output { cmd := "xcrun", args := #["--show-sdk-path"] }
-      return out.stdout.trimAscii.toString ++ "/usr/lib", "-lcurl"]
-  else #["-lcurl"]
+  if Platform.isOSX then #["-L", sdkLibDir, "-lcurl"] else #["-lcurl"]
 
 @[default_target]
 lean_exe callclaude where

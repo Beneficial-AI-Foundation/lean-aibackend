@@ -192,17 +192,25 @@ executable of that project repeats them.
 ```lean
 require aibackend from git "<URL of this repository>" @ "main"
 
-def curlLinkArgs : Array String :=
+def sdkLibDir : String := run_io do
   if Platform.isOSX then
-    #["-L", run_io do
-      let out ← IO.Process.output { cmd := "xcrun", args := #["--show-sdk-path"] }
-      return out.stdout.trimAscii.toString ++ "/usr/lib", "-lcurl"]
-  else #["-lcurl"]
+    let out ← IO.Process.output { cmd := "xcrun", args := #["--show-sdk-path"] }
+    return out.stdout.trimAscii.toString ++ "/usr/lib"
+  else
+    return ""
+
+def curlLinkArgs : Array String :=
+  if Platform.isOSX then #["-L", sdkLibDir, "-lcurl"] else #["-lcurl"]
 
 lean_exe myapp where
   root := `MyApp
   moreLinkArgs := curlLinkArgs
 ```
+
+The test of the system belongs inside `run_io`, so that a system without
+`xcrun` never starts it. Under the toolchain v4.28.0 a command that fails to
+start during the elaboration of a Lake configuration file leaves the compiled
+configuration invalid, and every later Lake command reports it.
 
 A dependent project with this requirement and these link arguments built and
 ran on macOS, under the toolchains v4.28.0, v4.35.0 and v4.36.0.
