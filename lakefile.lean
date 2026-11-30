@@ -152,6 +152,7 @@ script check do
 /-- A demo of the CLI backend, which needs no API key. -/
 lean_exe clidemo where
   root := `cli_demo
+  moreLinkArgs := curlLinkArgs
 
 /-- One prompt through the Claude API. -/
 lean_exe ask where
